@@ -887,13 +887,23 @@ function ListaCampos({ ctx, importar }) {
   const uf = useUF();
   const [verFiltros, setVerFiltros] = useState(false);
   const FILTROS = { activos: ['Activos', ['Mandato firmado', 'En venta', 'En arriendo', 'En negociación']], captacion: ['Captación', ['Prospección', 'Captación', 'Documentación']], cerrados: ['Cerrados', ['Vendido', 'Arrendado', 'Suspendido', 'Retirado de la web', 'Descartado']], todos: ['Todos', datos.etapas.campos] };
-  const nq = q.toLowerCase();
-  const enEtapa = datos.campos.filter((c) => FILTROS[filtro][1].includes(c.etapa));
+  // Búsqueda: sin tildes ni mayúsculas, todas las palabras, y en TODOS los campos (activos, captación y cerrados)
+  const palabrasQ = norm(q.trim()).split(/\s+/).filter(Boolean);
+  const cliPorId = useMemo(() => Object.fromEntries((datos.clientes || []).map((x) => [x.id, x])), [datos.clientes]);
+  const textoCampo = (c) => {
+    const cap = c.captacion && c.captacion.datos && c.captacion.datos.vendedor;
+    const vend = cap ? (cap.tipo === 'empresa' ? [cap.empresa && cap.empresa.razon] : (cap.personas || []).map((x) => x.nombre)) : [];
+    const enviados = (c.envios || []).map((e) => (cliPorId[e.clienteId] || {}).nombre);
+    return norm([c.nombre, c.sector, c.codigo, c.rol, c.plantaciones, c.aptitud, c.propietario, c.email, REG_NOMBRE[c.region], TIPOS[c.tipo], c.corredor, ...vend, ...enviados,
+      c.tasacionInfo && c.tasacionInfo.predio].filter(Boolean).join(' '));
+  };
+  const pasaQ = (c) => { if (!palabrasQ.length) return true; const t = textoCampo(c); return palabrasQ.every((w) => t.includes(w)); };
+  const enEtapa = palabrasQ.length ? datos.campos : datos.campos.filter((c) => FILTROS[filtro][1].includes(c.etapa));
   const idxR = (r) => { const i = datos.regiones.indexOf(r); return i < 0 ? 99 : i; };
   const cmp = (a, b) => String(a || '').localeCompare(String(b || ''), 'es', { sensitivity: 'base' });
   const lista = enEtapa.filter((c) => (!fRegion || (c.region || '') === fRegion) && (!fTipo || c.tipo === fTipo) &&
     pasaPerfiles(c, fPerfiles) && (!fDif || diferenciasWeb(c).length > 0) && (!fVisib.length || fVisib.includes(visibDe(c))) && (!fOper || operDe(c) === fOper || operDe(c) === 'ambas') && pasaCorredor(c, fCorredor) && pasaPrecio(c, uf, pDesde, pHasta, pMoneda) &&
-    (!nq || [c.nombre, c.sector, c.codigo, c.rol, c.plantaciones, c.aptitud, c.propietario, REG_NOMBRE[c.region], TIPOS[c.tipo]].join(' ').toLowerCase().includes(nq)));
+    pasaQ(c));
   const porRegion = (a, b) => idxR(a.region) - idxR(b.region) || cmp(a.sector, b.sector) || cmp(a.nombre, b.nombre);
   const ordenes = {
     region: porRegion,
@@ -937,7 +947,7 @@ function ListaCampos({ ctx, importar }) {
       {verCorredores && <div className="fbcrm-bloque"><CorredoresAdmin ctx={ctx} /></div>}
       {verCorredores && <div className="fbcrm-bloque"><EmpresaAdmin ctx={ctx} /></div>}
       <div className="fbcrm-filtros">
-        <Buscador placeholder="Buscar por nombre, comuna, código, rol, plantación o propietario" value={q} onChange={setQ} />
+        <Buscador placeholder="Buscar campo, comuna, cliente, propietario, rol o plantación" value={q} onChange={setQ} />
         <button type="button" className={`solo-movil fbcrm-btn-filtros ${verFiltros ? 'on' : ''}`} onClick={() => setVerFiltros(!verFiltros)}>Filtros{[fRegion, fTipo, fCorredor, fOper, fDif, hayPrecio].filter(Boolean).length + fPerfiles.length + fVisib.length ? ` (${[fRegion, fTipo, fCorredor, fOper, fDif, hayPrecio].filter(Boolean).length + fPerfiles.length + fVisib.length})` : ''}</button>
         <label><span>Región</span><select value={fRegion} onChange={(e) => setFRegion(e.target.value)}><option value="">Todas</option>{regionesHay.map((r) => <option key={r || 'sin'} value={r}>{r ? REG_NOMBRE[r] || r : 'Sin región'}</option>)}</select></label>
         <label><span>Tipo</span><select value={fTipo} onChange={(e) => setFTipo(e.target.value)}><option value="">Todos</option>{tiposHay.map((t) => <option key={t} value={t}>{TIPOS[t] || t}</option>)}</select></label>
@@ -961,6 +971,21 @@ function ListaCampos({ ctx, importar }) {
         const n = (v) => enVenta.filter((c) => visibDe(c) === v).length;
         const arr = enVenta.filter((c) => c.etapa === 'En arriendo').length, ven = enVenta.filter((c) => c.etapa === 'En venta').length;
         return enVenta.length > 0 && <p className="fbcrm-resumen-venta solo-pc"><b>{plural(enVenta.length, 'campo activo', 'campos activos')}:</b> {ven} en venta, {arr} en arriendo{enVenta.length - ven - arr ? `, ${enVenta.length - ven - arr} con mandato o en negociación` : ''}. {plural(n('publica'), 'público', 'públicos')} en la web, {n('reservada')} off market{n('interna') ? `, ${n('interna')} sin definir` : ''}.</p>;
+      })()}
+      {palabrasQ.length > 0 && (() => {
+        // Todas las alternativas de lo escrito: comunas, clientes y propietarios, además de los campos de abajo
+        const pasa = (t) => { const n = norm(t || ''); return palabrasQ.every((w) => n.includes(w)); };
+        const comunas = [...new Set(datos.campos.map((c) => c.sector).filter((x) => x && pasa(x)))].sort((a, b) => cmp(a, b)).slice(0, 8);
+        const clientes = (datos.clientes || []).filter((x) => pasa([x.nombre, x.contactoNombre, ...contactosDe(x).map((ct) => ct.nombre)].join(' '))).slice(0, 8);
+        const otras = () => datos.campos.filter((c) => !FILTROS[filtro][1].includes(c.etapa) && pasaQ(c)).length;
+        if (!comunas.length && !clientes.length) return otras() ? <p className="fbcrm-nota-suave">Buscando en todos los campos: activos, en captación y cerrados.</p> : null;
+        return (
+          <div className="fbcrm-alternativas" role="region" aria-label="Alternativas de la búsqueda">
+            {comunas.length > 0 && <div><span>Comunas</span>{comunas.map((cm) => <button key={cm} className="fbcrm-chip-alt" onClick={() => setQ(cm)}>{cm} <small>{datos.campos.filter((c) => c.sector === cm).length}</small></button>)}</div>}
+            {clientes.length > 0 && <div><span>Clientes</span>{clientes.map((cl) => <button key={cl.id} className="fbcrm-chip-alt" onClick={() => abrir('clientes', cl)}>{cl.nombre}{cl.contactoNombre && cl.contactoNombre !== cl.nombre ? <small>{cl.contactoNombre}</small> : null}</button>)}</div>}
+            <small>Los campos de abajo incluyen activos, en captación y cerrados, y los que coinciden por propietario o por clientes a los que se enviaron.</small>
+          </div>
+        );
       })()}
       <p className="fbcrm-conteo">{plural(lista.length, 'campo')}{hayFiltros ? ` de ${enEtapa.length}` : ''}{hayFiltros && <> <button className="fbcrm-texto" onClick={() => { setQ(''); setFRegion(''); setFTipo(''); setFPerfiles([]); setFVisib([]); setFOper(''); setFCorredor(''); setFDif(false); setPDesde(''); setPHasta(''); }}>Quitar filtros</button></>}{hayPrecio && <span className="fbcrm-nota-suave"> · Con filtro de precio no aparecen los campos sin precio escrito.</span>}</p>
       {!lista.length && <p className="fbcrm-vacio">{datos.campos.length ? 'Ningún campo coincide con el filtro.' : 'Aún no hay campos. Importa la planilla o usa “Nuevo campo”.'}</p>}
@@ -6754,6 +6779,13 @@ const CSS = `
 /* Tabla de campos */
 .fbcrm-main{max-width:1180px}
 .fbcrm-filtros{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-bottom:8px}
+.fbcrm-alternativas{display:grid;gap:8px;background:var(--papel);border:1px solid var(--linea);border-radius:12px;padding:10px 12px;margin:6px 0 10px}
+.fbcrm-alternativas > div{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.fbcrm-alternativas > div > span{font-size:.8rem;font-weight:600;color:var(--salvia);min-width:70px}
+.fbcrm-alternativas > small{color:var(--salvia)}
+.fbcrm-chip-alt{border:1px solid var(--linea);background:#F8FBF8;border-radius:999px;padding:5px 11px;font:inherit;font-size:.88rem;cursor:pointer;display:inline-flex;gap:6px;align-items:baseline}
+.fbcrm-chip-alt:hover,.fbcrm-chip-alt:focus{background:#EAF3EC}
+.fbcrm-chip-alt small{color:var(--salvia)}
 .fbcrm .fbcrm-filtros .fbcrm-buscar{flex:1 1 280px;margin:0}
 .fbcrm-filtros label{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--salvia);font-weight:500;flex:0 1 190px}
 .fbcrm-conteo{font-size:.88rem;color:var(--salvia);margin:6px 2px 10px;display:flex;gap:10px;align-items:baseline}
