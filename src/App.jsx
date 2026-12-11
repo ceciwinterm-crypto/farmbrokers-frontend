@@ -807,7 +807,7 @@ const EMPTY = {
   roles:[{rol:"",comuna:"",datos:{avaluoFiscal:"",avaluoFecha:"",superfSII:"",destino:"",propietario:"",rut:"",areaHomogenea:"",reavaluo:""}}],
   solicitante:"",email:"",fechaTasacion:"",ufBase:"",ufFecha:"",
   predioNombre:"",localidad:"",provincia:"",region:"",tipografia:"inter",supPlantadaVerif:"",
-  numTasacion:"",fuentesFallidas:"",climaTxt:"",guiaConclusion:"",instalacionesLista:"",firmaImg:null,escasezTxt:"",pendienteMedida:"",prediosGeo:"",coordLat:"",coordLon:"",altitud:"",distSantiago:"",distComuna:"",acceso:"",bboxPredio:"",capaPredioId:"",
+  numTasacion:"",fuentesFallidas:"",climaTxt:"",guiaConclusion:"",instalacionesLista:"",firmaImg:null,escasezTxt:"",catastroMinero:"",pendienteMedida:"",prediosGeo:"",coordLat:"",coordLon:"",altitud:"",distSantiago:"",distComuna:"",acceso:"",bboxPredio:"",capaPredioId:"",
   googleMapsKey:"",imagenSatelital:null,imagenMapaSII:null,usosCIREN:"",plantacionesCIREN:"",imagenSuelosMap:null,
   backendUrl:"https://farmbrokers-backend-production.up.railway.app",
   superfTitulos:"",superfGoogleEarth:"",
@@ -1536,6 +1536,7 @@ export default function App(){
           construcciones:form.construcciones,
           construccionesTxt:(()=>{try{const l=JSON.parse(form.construccionesLista||"[]").filter(c=>String(c.nombre||"").trim());const li=JSON.parse(form.instalacionesLista||"[]").filter(r=>String(r.nombre||"").trim());const t=[...l.map(c=>c.nombre+(c.m2?" ("+c.m2+" m2"+(c.anio?", año "+c.anio:"")+")":"")+(c.detalle?": "+c.detalle:"")),...li.map(r=>"Instalacion: "+r.nombre+(r.cantidad?" ("+r.cantidad+" "+(r.unidad||"")+")":""))];return t.join(" | ");}catch(e){return "";}})(),
           metodologiaTxt:form.metodologiaTxt,climaTxt:form.climaTxt,numTasacion:form.numTasacion,guiaConclusion:form.guiaConclusion,escasezTxt:form.escasezTxt,
+          catastroMineroTxt:(()=>{try{const d=JSON.parse(form.catastroMinero||"null");if(!d)return "";if(!d.ok)return "no se pudo consultar";if(!d.concesiones.length)return "sin concesiones mineras constituidas ni en tramite sobre el predio";return d.concesiones.length+" concesion(es) sobre el "+d.pctAfectado+"% del predio ("+d.haAfectadas+" ha): "+d.concesiones.map(c=>c.nombre+" rol "+c.rol+", "+c.tipo.toLowerCase()+", "+c.situacion.toLowerCase()+", titular "+c.titular+", "+c.haSobrePredio+" ha").join("; ");}catch(e){return "";}})(),
           usosResumen:(()=>{try{const u=JSON.parse(form.usosCIREN||"{}");return Object.entries(u).map(([k,v])=>k+" "+v+" ha").join(", ");}catch(e){return "";}})(),
           coordLat:form.coordLat,coordLon:form.coordLon,distSantiago:form.distSantiago,distComuna:form.distComuna,acceso:form.acceso,
         })
@@ -1838,6 +1839,18 @@ export default function App(){
         // Se guarda rol + comuna junto a cada poligono (necesario para rotular el KMZ).
         // Formato antiguo (solo geometrias) sigue siendo valido al leer: ver geomDe().
         if(geos.length)upd("prediosGeo",JSON.stringify(geosRol.map(x=>({rol:x.rol,comuna:x.comuna,g:x.g}))));
+        // ── Catastro minero (Sernageomin): concesiones constituidas o en tramite sobre el poligono ──
+        if(geos.length)(async()=>{try{
+          const r=await fetch(form.backendUrl.replace(/\/$/,"")+"/catastro-minero",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({geos})});
+          const d=await r.json();
+          if(d&&d.ok){
+            upd("catastroMinero",JSON.stringify(d));
+            if(d.concesiones.length){
+              setAvisoGuardado("⛏ Catastro minero: "+d.concesiones.length+" concesion(es) minera(s) sobre el predio ("+d.pctAfectado+"% de la superficie) — se agrego al informe.");
+              setTimeout(()=>setAvisoGuardado(""),9000);
+            }
+          }else upd("catastroMinero",JSON.stringify({ok:false,mensaje:(d&&(d.mensaje||d.error))||"Sin respuesta de Sernageomin"}));
+        }catch(e){upd("catastroMinero",JSON.stringify({ok:false,mensaje:"No se pudo consultar el catastro minero: "+e.message}));}})();
         // ── Superficie medida sobre el poligono real del predio (equivale a medirlo en Google Earth) ──
         geosRol.forEach(x=>{
           const haGE=areaHaGeo(x.g);
@@ -4449,6 +4462,18 @@ export default function App(){
                   const parrafoFrut="El predio cuenta con "+totHa.toFixed(2)+" ha de huertos frutales"+(totArb?" y un total de "+Math.round(totArb).toLocaleString("es-CL")+" arboles":"")+", correspondientes a: "+resumen+".";
                   return <><Sub>Plantaciones — Catastro Fruticola (CIREN, referencial)</Sub>{avisoPl}<p style={TXT}>{parrafoFrut}</p><GTbl boldLast={1} boldRows={boldIdx} headers={["Especie","Variedad","Año plantacion","N° arboles","Sup (ha)"]} rows={filasP}/></>;})()}
                 {report.imagenSuelosMap&&<div style={{marginTop:16}}><ImgBox src={report.imagenSuelosMap} label="Plano de Clases y Capacidad de Uso de Suelo — CIREN sobre imagen satelital (referencial)" height={330}/></div>}
+                {(()=>{
+                  let d=null;try{d=JSON.parse(report.catastroMinero||"null");}catch(e){d=null;}
+                  if(!d)return null;
+                  const fecha=d.consultado?d.consultado.split("-").reverse().join("-"):"";
+                  if(!d.ok)return <><Sub>Catastro Minero (Sernageomin):</Sub><p style={{...TXT,fontStyle:"italic"}}>No fue posible consultar el catastro de concesiones mineras de Sernageomin al momento de esta tasacion; se recomienda verificarlo directamente.</p></>;
+                  if(!d.concesiones.length)return <><Sub>Catastro Minero (Sernageomin):</Sub><p style={TXT}>Segun el Catastro de Concesiones Mineras de Sernageomin (consulta del {fecha}), no existen concesiones mineras constituidas ni en tramite que se superpongan con el poligono del predio.</p></>;
+                  const filas=d.concesiones.map(c=>[c.rol,c.nombre,c.tipo==="EXPLOTACION"?"Explotacion":"Exploracion",c.situacion==="CONSTITUIDA"?"Constituida":"En tramite",c.titular,c.vence?c.vence.split("-").reverse().join("-"):"-",String(c.haSobrePredio).replace(".",","),String(c.pctPredio).replace(".",",")+"%"]);
+                  return <><Sub>Catastro Minero (Sernageomin):</Sub>
+                    <p style={{...TXT,fontWeight:700,border:"1.5px solid #b45309",background:"#fff7ed",borderRadius:6,padding:"10px 12px"}}>⚠ Segun el Catastro de Concesiones Mineras de Sernageomin (consulta del {fecha}), {d.concesiones.length===1?"existe 1 concesion minera":"existen "+d.concesiones.length+" concesiones mineras"} constituida(s) o en tramite que se superpone(n) con el predio, cubriendo aproximadamente {String(d.haAfectadas).replace(".",",")} ha ({String(d.pctAfectado).replace(".",",")}% de la superficie del poligono).</p>
+                    <GTbl headers={["Rol","Nombre","Tipo","Situacion","Titular","Vencimiento","Sup. sobre predio (ha)","% predio"]} rows={filas}/>
+                    <p style={{...TXT,fontSize:11,fontStyle:"italic"}}>Una concesion minera no transfiere el dominio del suelo, pero otorga a su titular derechos que pueden incluir la solicitud de servidumbres sobre el predio. Ubicacion de las concesiones referencial segun Sernageomin; se recomienda verificar su vigencia en el Conservador de Minas y en el Boletin Oficial de Mineria.</p></>;
+                })()}
                 <Sub>Recursos Hidricos:</Sub>
                 {report.escasezTxt?<p style={{...TXT,fontWeight:700,border:"1.5px solid #b45309",background:"#fff7ed",borderRadius:6,padding:"10px 12px"}}>⚠ {report.escasezTxt}. Debe monitorearse la disponibilidad efectiva de caudales segun las condiciones pluviometricas anuales.</p>:null}
                 <p style={TXT}>{report.ia&&report.ia.hidrico}</p>
