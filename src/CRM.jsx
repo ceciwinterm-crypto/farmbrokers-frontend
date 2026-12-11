@@ -1582,6 +1582,7 @@ function ListaClientes({ ctx }) {
         <div className="fbcrm-chips">
           <button className={`solo-pc ${verPerfiles ? 'on' : ''}`} onClick={() => setVerPerfiles(!verPerfiles)}>Perfiles</button>
           <button className={`solo-pc ${verCorredores ? 'on' : ''}`} onClick={() => setVerCorredores(!verCorredores)}>Corredores</button>
+          <button disabled={!lista.length} onClick={() => exportarClientesExcel(datos, lista, fCorredor).catch((e) => alert(e.message))} title="Descarga en Excel los clientes que ves en la lista (con los filtros que tengas puestos)">Descargar Excel</button>
           <button className="fbcrm-primario" onClick={() => abrir('clientes', { etapa: 'Activo', operacion: 'compra', regiones: [], cultivos: [], perfiles: [], responsable: usuario, fechaRequerimiento: hoyISO() })}><span className="solo-pc">Nuevo cliente</span><span className="solo-movil">+ Nuevo</span></button>
         </div>
       </div>
@@ -1822,6 +1823,43 @@ const nombresCorredores = (datos) => {
   return [...m.values()].sort((a, b) => a.localeCompare(b, 'es'));
 };
 const nombreCorto = (n) => { const p = String(n || '').trim().split(/\s+/); return p.length > 1 ? `${p[0]} ${p[p.length - 1][0]}.` : p[0] || ''; };
+// Excel con los clientes de la lista (respeta filtros: corredor, estado, región, etc.). Una fila por cliente; si tiene varias búsquedas, van separadas por " | "
+async function exportarClientesExcel(datos, lista, corredor) {
+  const XLSX = await cargarSheetJS();
+  const zonas = datos.zonas || {};
+  const enviados = {};
+  for (const c of datos.campos) for (const e of c.envios || []) enviados[e.clienteId] = (enviados[e.clienteId] || 0) + 1;
+  const j = (a) => (a || []).filter(Boolean).join(', ');
+  const porBusq = (c, f) => { const v = busquedasCli(c).map((b) => String(f(b) ?? '')); return v.some(Boolean) ? (v.length > 1 ? v.map((x) => x || '—').join(' | ') : v[0]) : ''; };
+  const filas = lista.map((c) => {
+    const cts = contactosDe(c);
+    return {
+      Nombre: c.nombre || '', Tipo: c.clase === 'empresa' ? 'Empresa' : 'Persona', RUT: c.rut || '',
+      Contacto: j(cts.map((x) => [x.nombre, x.cargo].filter(Boolean).join(' – '))) || c.contactoNombre || '',
+      'Teléfono': j(cts.map((x) => x.telefono)) || c.telefono || '', Email: j(cts.map((x) => x.email)) || c.email || '',
+      Corredor: c.corredor || '', Estado: c.etapa || '', 'Fecha de alta': c.fechaAlta || c.fechaRequerimiento || '',
+      'Operación': porBusq(c, (b) => b.operacion || ''),
+      Requerimiento: porBusq(c, (b) => b.requerimiento || ''),
+      Regiones: porBusq(c, (b) => j((b.regiones || []).map((r) => REG_NOMBRE[r] || r))),
+      'Zonas / valles': porBusq(c, (b) => j((b.zonas || []).map((z) => (zonas[z] || {}).nombre || z))),
+      Comunas: porBusq(c, (b) => j((b.comunas || []).map((x) => (typeof x === 'string' ? x : x.c)))),
+      Cultivos: porBusq(c, (b) => j(b.cultivos)),
+      Plantado: porBusq(c, (b) => (b.plantado === 'plantado' ? 'Plantado' : b.plantado === 'sin_plantar' ? 'Sin plantar' : '')),
+      'Hectáreas': porBusq(c, (b) => (b.haMin || b.haMax ? `${b.haMin || 0}${b.haMax ? `–${b.haMax}` : '+'} ha` : '')),
+      Presupuesto: porBusq(c, (b) => b.presupuesto || ''),
+      'Palabras clave': porBusq(c, (b) => j(b.palabras)),
+      Perfiles: porBusq(c, (b) => j(b.perfiles)),
+      'Próxima acción': c.proximaAccion || '', 'Fecha próxima acción': c.proximaFecha || '',
+      'Campos enviados': enviados[c.id] || 0, Observaciones: c.observaciones || '',
+    };
+  });
+  const ws = XLSX.utils.json_to_sheet(filas);
+  ws['!cols'] = Object.keys(filas[0] || {}).map((k) => ({ wch: Math.min(60, Math.max(k.length + 2, ...filas.map((f) => String(f[k]).length > 60 ? 60 : String(f[k]).length + 1))) }));
+  ws['!autofilter'] = { ref: ws['!ref'] };
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Clientes');
+  const quien = corredor && corredor !== '__sin' ? ` de ${corredor}` : '';
+  XLSX.writeFile(wb, `Clientes${quien} - Farm Brokers ${hoyISO()}.xlsx`);
+}
 const pasaCorredor = (c, f) => !f || (f === '__sin' ? !(c.corredor || '').trim() : (c.corredor || '').trim().toLowerCase() === f.toLowerCase());
 function SelectorCorredor({ ctx, value, onChange }) {
   const { datos, api, cargar } = ctx;
