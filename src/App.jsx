@@ -1606,7 +1606,17 @@ export default function App(){
         if(d.areaHomogenea){updRolDatos(i,"areaHomogenea",String(d.areaHomogenea));ok.push("area homogenea ("+d.areaHomogenea+")");}
         if(d.reavaluo){updRolDatos(i,"reavaluo",String(d.reavaluo));ok.push("reavaluo");}
         if(!d.areaHomogenea)falta.push("clasificacion de suelos (no publicada - usa el certificado detallado o SITRURAL)");
-        falta.push("propietario y RUT (siempre manuales)");
+        if(d.inscripcion&&(d.inscripcion.fojas||d.inscripcion.numero)){
+          const ins=d.inscripcion;
+          if(ins.fojas)updRolDatos(i,"fojas",String(ins.fojas));
+          if(ins.numero)updRolDatos(i,"numInsc",String(ins.numero));
+          if(ins.anno)updRolDatos(i,"anioInsc",String(ins.anno));
+          if(ins.fechaInscripcion)updRolDatos(i,"fechaInsc",String(ins.fechaInscripcion));
+          if(ins.porcentajeDerecho!==""&&ins.porcentajeDerecho!=null)updRolDatos(i,"pctDerecho",String(ins.porcentajeDerecho));
+          if(ins.rutPropietario&&!String((r.datos||{}).rut||"").trim())updRolDatos(i,"rut",String(ins.rutPropietario));
+          ok.push("inscripcion CBR: fojas "+(ins.fojas||"-")+", N° "+(ins.numero||"-")+", año "+(ins.anno||"-")+(ins.rutPropietario?", RUT propietario":"")+(ins.otros&&ins.otros.length?" (+"+ins.otros.length+" copropietario(s) mas en el SII)":""));
+          falta.push("nombre del propietario (verificar con la copia con vigencia del Conservador)");
+        }else falta.push("propietario y RUT (siempre manuales)");
         const correccion=(data.debug||[]).find(x=>x&&x.correccionAutomatica);
         const avisoCorreccion=correccion?("⚠ "+correccion.correccionAutomatica+". Verifica que sea la comuna correcta. "):"";
         setDebugSII({ok:true,msg:avisoCorreccion+"Rellenado automaticamente: "+ok.join(", ")+". Completa a mano: "+falta.join("; ")+".",coords:(d.lat&&d.lon)?{lat:d.lat,lon:d.lon}:null});
