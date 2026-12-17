@@ -1,3 +1,4 @@
+import { leerTextoSII, mismaComuna, mismoRol } from "./siiPegado.js";
 import { useState, useRef, useEffect } from "react";
 import { haySesion, usuarioSesion, authApi } from "./sesion.js";
 import { fetchFuente, imagenFuente, imagenPorServidor, avisarFuente, fuenteOk, aplicarAviso, FUENTE_DE_RUTA } from "./fuentes.js";
@@ -1568,18 +1569,21 @@ export default function App(){
   };
 
 
-  const buscarRolAuto=async(i)=>{
+  // Panel "Pegar datos del SII": respaldo cuando la busqueda automatica no responde
+  const [pegarSII,setPegarSII]=useState({i:-1,texto:"",error:""});
+  const usarTextoSII=(i,texto)=>{
     const r=form.roles[i];
-    if(!r.rol||!r.comuna){alert("Ingresa primero el numero de rol y la comuna.");return;}
-    if(!form.backendUrl){alert("Falta configurar la URL del servidor en la pantalla de Inicio.");return;}
-    setBuscandoRol(i);setDebugSII(null);
-    try{
-      const resp=await fetch(form.backendUrl.replace(/\/$/,"")+"/buscar-rol",{
-        method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({rol:r.rol,comuna:r.comuna})
-      });
-      const data=await resp.json();
-      if(data.ok&&data.datos){
+    const d=leerTextoSII(texto);
+    if(!d){setPegarSII({i,texto,error:"Ese texto no trae la ficha del predio. En el mapa del SII busca el rol, espera a que aparezca DATO PREDIAL a la derecha, selecciona todo, copia y pega aqui."});return;}
+    if(String(r.rol||"").trim()&&!mismoRol(r.rol,d.rol)){setPegarSII({i,texto,error:"Pegaste los datos del rol "+d.rol+", pero esta tarjeta es del rol "+r.rol+". No se cambio nada."});return;}
+    if(String(r.comuna||"").trim()&&d.comuna&&!mismaComuna(r.comuna,d.comuna)){setPegarSII({i,texto,error:"Pegaste un predio de "+d.comuna+", pero esta tarjeta es de "+r.comuna+". No se cambio nada."});return;}
+    const rr={...r,rol:String(r.rol||"").trim()||d.rol,comuna:String(r.comuna||"").trim()||capTxt(d.comuna)};
+    if(rr.rol!==r.rol)updRol(i,"rol",rr.rol);
+    if(rr.comuna!==r.comuna)updRol(i,"comuna",rr.comuna);
+    aplicarDatosSII(i,rr,{ok:true,datos:d,pegado:true});
+    setPegarSII({i:-1,texto:"",error:""});
+  };
+  const aplicarDatosSII=(i,r,data)=>{
         const d=data.datos;
         const ok=[],falta=[];
         const num=v=>parseFloat(String(v||"0").replace(/\./g,"").replace(",","."))||0;
@@ -1619,12 +1623,29 @@ export default function App(){
         }else falta.push("propietario y RUT (siempre manuales)");
         const correccion=(data.debug||[]).find(x=>x&&x.correccionAutomatica);
         const avisoCorreccion=correccion?("⚠ "+correccion.correccionAutomatica+". Verifica que sea la comuna correcta. "):"";
-        setDebugSII({ok:true,msg:avisoCorreccion+"Rellenado automaticamente: "+ok.join(", ")+". Completa a mano: "+falta.join("; ")+".",coords:(d.lat&&d.lon)?{lat:d.lat,lon:d.lon}:null});
+        setDebugSII({ok:true,msg:avisoCorreccion+(data.pegado?"Rol "+r.rol+", datos del mapa del SII: ":"Rellenado automaticamente: ")+ok.join(", ")+". Completa a mano: "+falta.join("; ")+".",coords:(d.lat&&d.lon)?{lat:d.lat,lon:d.lon}:null});
+  };
+
+  const buscarRolAuto=async(i)=>{
+    const r=form.roles[i];
+    if(!r.rol||!r.comuna){alert("Ingresa primero el numero de rol y la comuna.");return;}
+    if(!form.backendUrl){alert("Falta configurar la URL del servidor en la pantalla de Inicio.");return;}
+    setBuscandoRol(i);setDebugSII(null);
+    try{
+      const resp=await fetch(form.backendUrl.replace(/\/$/,"")+"/buscar-rol",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({rol:r.rol,comuna:r.comuna})
+      });
+      const data=await resp.json();
+      if(data.ok&&data.datos){
+        aplicarDatosSII(i,r,data);
       }else{
-        setDebugSII({ok:false,msg:"No se pudo obtener automaticamente esta vez. Usa los botones Avaluo SII / Mapa SII y copia manual. Detalle tecnico abajo (enviaselo a Claude para ajustar):",debug:JSON.stringify(data.debug||data,null,2).substring(0,1500)});
+        setDebugSII({ok:false,msg:(data.mensaje||data.error||"No se pudo obtener automaticamente esta vez.")+" Puedes seguir igual: usa el recuadro \"Pegar datos del SII\" en la tarjeta del rol.",debug:JSON.stringify(data.debug||data,null,2).substring(0,1500)});
+        setPegarSII({i,texto:"",error:""});
       }
     }catch(e){
-      setDebugSII({ok:false,msg:"Error de conexion con el servidor: "+e.message});
+      setDebugSII({ok:false,msg:"Error de conexion con el servidor: "+e.message+". Puedes seguir igual: usa el recuadro \"Pegar datos del SII\" en la tarjeta del rol."});
+      setPegarSII({i,texto:"",error:""});
     }
     setBuscandoRol(-1);
   };
@@ -3114,9 +3135,29 @@ export default function App(){
                     <button onClick={abrirSII} style={{...bS,fontSize:11,padding:"6px 12px",whiteSpace:"nowrap"}}>🏛️ Avaluo SII</button>
                     <button onClick={()=>window.open("https://www2.sii.cl/vicana/Menu/ConsultarAntecedentesSC","_blank")} style={{...bS,fontSize:11,padding:"6px 12px",whiteSpace:"nowrap"}}>👤 Propietario/RUT</button>
                     <button onClick={abrirMapaSII} style={{...bO,fontSize:11,padding:"6px 12px",whiteSpace:"nowrap"}}>🗺️ Mapa SII</button>
+                    <button onClick={()=>setPegarSII(p=>p.i===i?{i:-1,texto:"",error:""}:{i,texto:"",error:""})} style={{...bS,fontSize:11,padding:"6px 12px",whiteSpace:"nowrap"}}>📋 Pegar datos del SII</button>
                     <button onClick={abrirSITRURAL} style={{...bS,fontSize:11,padding:"5px 12px",whiteSpace:"nowrap"}}>🌿 SITRURAL</button>
                   </div>
                 </div>
+                {pegarSII.i===i&&(
+                  <div style={{border:"2px solid "+ORO,borderRadius:8,padding:14,marginBottom:14,background:"#fffdf7"}}>
+                    <div style={{fontWeight:700,color:G,fontSize:13,marginBottom:8}}>Pegar datos del SII</div>
+                    <div style={{fontSize:12,color:"#555",lineHeight:1.7,marginBottom:10}}>
+                      1. <button onClick={abrirMapaSII} style={{...bO,fontSize:11,padding:"4px 10px"}}>Abrir mapa del SII</button>, entra a "Buscar Rol" y busca el {r.rol||"rol"}{r.comuna?" de "+r.comuna:""}.<br/>
+                      2. Cuando aparezca DATO PREDIAL, selecciona todo (Cmd+A en Mac, Ctrl+A en Windows) y copia (Cmd+C o Ctrl+C).<br/>
+                      3. Pega aqui. Los datos se llenan solos.
+                    </div>
+                    <textarea aria-label="Texto copiado del mapa del SII" value={pegarSII.texto} placeholder="Pega aqui el texto copiado del SII" rows={3}
+                      onChange={e=>{const v=e.target.value;setPegarSII({i,texto:v,error:""});}}
+                      onPaste={e=>{const v=e.clipboardData.getData("text");if(v){e.preventDefault();usarTextoSII(i,v);}}}
+                      style={{...iS,width:"100%",boxSizing:"border-box",fontSize:12,resize:"vertical"}}/>
+                    {pegarSII.error&&<div role="alert" style={{color:"#c53030",fontSize:12,marginTop:6,lineHeight:1.5}}>{pegarSII.error}</div>}
+                    <div style={{display:"flex",gap:8,marginTop:8}}>
+                      <button onClick={()=>usarTextoSII(i,pegarSII.texto)} disabled={!pegarSII.texto.trim()} style={{...bP,fontSize:12,padding:"7px 14px",opacity:pegarSII.texto.trim()?1:0.5}}>Llenar datos</button>
+                      <button onClick={()=>setPegarSII({i:-1,texto:"",error:""})} style={{...bS,fontSize:12,padding:"7px 14px"}}>Cerrar</button>
+                    </div>
+                  </div>
+                )}
                 <div style={{background:GH,borderRadius:8,padding:14,border:"1px solid #c8e6d4"}}>
                   <div style={{fontSize:12,color:G,fontWeight:700,marginBottom:10}}>Datos del Certificado SII</div>
                   <G2>
