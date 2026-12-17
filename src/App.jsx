@@ -1821,7 +1821,7 @@ export default function App(){
       if(notas.length&&!plants.length)frutTxt=" "+notas[0];
       if(plants.length){
         upd("plantacionesCIREN",JSON.stringify(plants));
-        frutTxt=" Catastro fruticola: "+plants.map(p=>p.especie+(p.variedad?" "+p.variedad:"")+(p.anio?" ("+p.anio+")":"")+" "+p.has+" ha").join(" | ")+".";
+        frutTxt=" Catastro fruticola: "+plants.map(p=>p.especie+(p.variedad?" "+p.variedad:"")+(p.anio?" ("+p.anio+")":"")+" "+p.has+" ha").join(" | ")+"."+(notas.length?" ⚠ "+[...new Set(notas)].join(" "):"");
       }
       // Superficie medida sobre el poligono real (se calcula dentro del bloque de geometria)
       let totGE=0;const detGE=[];
