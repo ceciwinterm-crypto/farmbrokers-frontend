@@ -1634,11 +1634,21 @@ export default function App(){
     try{
       const resp=await fetch(form.backendUrl.replace(/\/$/,"")+"/buscar-rol",{
         method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({rol:r.rol,comuna:r.comuna})
+        body:JSON.stringify({rol:r.rol,comuna:r.comuna,region:getRegion(r.comuna)||form.region||""})
       });
       const data=await resp.json();
       if(data.ok&&data.datos){
         aplicarDatosSII(i,r,data);
+      }else if(data.respaldo&&data.respaldo.lat){
+        // SimpleAPI fallo: se usa la ubicacion del poligono de CIREN. El avaluo sigue pendiente.
+        const b=data.respaldo;
+        updRolDatos(i,"lat",b.lat);updRolDatos(i,"lon",b.lon);
+        const pts=form.roles.map((rr,j)=>j===i?b:rr.datos).filter(x=>x&&x.lat&&x.lon).map(x=>({la:parseFloat(x.lat),lo:parseFloat(x.lon)}));
+        const cLat=pts.reduce((s,p)=>s+p.la,0)/pts.length, cLon=pts.reduce((s,p)=>s+p.lo,0)/pts.length;
+        upd("coordLat",cLat.toFixed(6));upd("coordLon",cLon.toFixed(6));
+        distanciasAuto(cLat,cLon,r.comuna);
+        setDebugSII({ok:true,msg:"Rol "+r.rol+" encontrado en CIREN. El servicio que consulta el SII no respondio, asi que se relleno la ubicacion y las distancias con el plano de CIREN. Superficie medida en ese plano: "+String(b.superficieHa).replace(".",",")+" ha (referencial). FALTA el avaluo fiscal, el destino y la superficie del SII: copialos del mapa del SII en el recuadro \"Pegar datos del SII\". Ya puedes usar Suelos Auto.",coords:{lat:b.lat,lon:b.lon}});
+        setPegarSII({i,texto:"",error:""});
       }else{
         setDebugSII({ok:false,msg:(data.mensaje||data.error||"No se pudo obtener automaticamente esta vez.")+" Puedes seguir igual: usa el recuadro \"Pegar datos del SII\" en la tarjeta del rol.",debug:JSON.stringify(data.debug||data,null,2).substring(0,1500)});
         setPegarSII({i,texto:"",error:""});
