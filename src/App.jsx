@@ -1671,9 +1671,19 @@ export default function App(){
       for(const r of roles){
         const resp=await fetch(form.backendUrl.replace(/\/$/,"")+"/suelos-rol",{
           method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({rol:r.rol,comuna:r.comuna,region:regionEnvio})
+          body:JSON.stringify({rol:r.rol,comuna:r.comuna,region:regionEnvio,...(r.datos&&r.datos.lat&&r.datos.lon?{lat:r.datos.lat,lon:r.datos.lon}:{})})
         });
-        const d=await resp.json();
+        let d=await resp.json();
+        // Rol nuevo o renumerado: CIREN aun dibuja ese lugar con otro numero. Se usa solo si el tasador lo acepta.
+        const ra=d&&d.sinCatastroRural&&d.rolAnterior;
+        if(ra&&!roles.some(x=>x.rol===ra.rol)&&window.confirm("El rol "+r.rol+" no esta en el catastro de CIREN. Segun "+ra.segun+", ese lugar aparece con el rol "+ra.rol+", de "+String(ra.superficieHa).replace(".",",")+" ha.\n\nSi el "+r.rol+" es solo una parte (un lote de una subdivision), ese poligono es MAS GRANDE que tu predio: aprieta Cancelar.\n\n¿Usar el poligono del rol "+ra.rol+" para los suelos y la superficie?")){
+          const resp2=await fetch(form.backendUrl.replace(/\/$/,"")+"/suelos-rol",{
+            method:"POST",headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({rol:ra.rol,comuna:r.comuna,region:regionEnvio})
+          });
+          const d2=await resp2.json();
+          if(d2&&d2.ok&&!d2.sinCatastroRural)d={...d2,plantaciones:d.plantaciones||d2.plantaciones,fruticolaNota:d.plantaciones?"":d2.fruticolaNota,usoRolAnterior:ra.rol};
+        }
         resultados.push({rol:r.rol,comuna:r.comuna,d});
       }
       // Rol ausente del catastro CIREN: NO se deduce que sea urbano ni no agricola.
@@ -1687,9 +1697,15 @@ export default function App(){
         }
       });
       const fallidos=resultados.filter(x=>!x.d||!x.d.ok);
+      // Plantaciones de roles sin poligono (vienen declaradas con el mismo numero de rol)
+      const plantsSin=noAgric.flatMap(x=>(x.d.plantaciones||[]).map(p=>({...p,rol:x.rol})));
+      const txtPl=l=>l.map(p=>p.especie+(p.variedad?" "+p.variedad:"")+(p.anio?" ("+p.anio+")":"")+" "+p.has+" ha").join(" | ");
+      const avisoAnt=noAgric.filter(x=>x.d.rolAnterior).map(x=>" CIREN dibuja el "+x.rol+" dentro del rol "+x.d.rolAnterior.rol+" ("+x.d.rolAnterior.superficieHa+" ha): no uses esa superficie sin confirmarla con el certificado o los titulos.").join("")
+        +oks.filter(x=>x.d.usoRolAnterior).map(x=>" ⚠ Para el "+x.rol+" se uso el poligono del rol "+x.d.usoRolAnterior+" de CIREN: confirma superficie y deslindes con los titulos.").join("");
       if(!oks.length){
         if(noAgric.length){
-          setSuelosStatus({ok:true,msg:"ℹ Rol(es) "+noAgric.map(x=>x.rol).join(", ")+" sin poligono en el catastro rural CIREN / SIT Rural. Esto no significa que no sea rural ni agricola (el destino lo define el SII). Las clases y usos de suelo no se pueden calcular automaticamente: completalos a mano en Clasificacion de Suelos."});
+          if(plantsSin.length)upd("plantacionesCIREN",JSON.stringify(plantsSin));
+          setSuelosStatus({ok:true,msg:(plantsSin.length?"✓ Plantaciones encontradas por numero de rol: "+txtPl(plantsSin)+". ":"")+"ℹ Rol(es) "+noAgric.map(x=>x.rol).join(", ")+" sin poligono en el catastro rural CIREN / SIT Rural. Esto no significa que no sea rural ni agricola (el destino lo define el SII). Las clases y usos de suelo no se pueden calcular automaticamente: completalos a mano en Clasificacion de Suelos."+avisoAnt,debugFull:JSON.stringify(resultados.map(x=>({rol:x.rol,resultado:x.d})),null,2)});
           return;
         }
         const p=resultados[0]&&resultados[0].d;
@@ -1711,6 +1727,7 @@ export default function App(){
           else plants.push({...p,rol});
         });
       });
+      plantsSin.forEach(p=>plants.push(p));
       // Clasificacion SII (fiscal) del conjunto de roles: rieN/secN del registro del catastro
       const siiR={},siiS={};let siiTot=0;
       oks.forEach(({d})=>{
@@ -1904,7 +1921,7 @@ export default function App(){
       const geTxt=totGE>0?(" Superficie medida sobre el poligono (equivalente a Google Earth): "+totGE.toFixed(2)+" ha"+(detGE.length>1?(" → "+detGE.join(" | ")):"")+"."):"";
       const fuentesReales=[...new Set(oks.map(x=>x.d.fuenteSuelo).filter(Boolean))];
       const fuenteTxt=fuentesReales.length?fuentesReales.join(" + "):"CIREN/IDE Minagri";
-      setSuelosStatus({ok:true,msg:cab+(rellenadas.length?("Clases rellenadas → "+rellenadas.join(" | ")):(data.notaClases||"Sin desglose de clases disponible; completa manual."))+(serieTxt?" Serie: "+serieTxt:"")+carTxt+geTxt+usosTxt+frutTxt+errTxt+" (Fuente real de los datos de suelo: "+fuenteTxt+" — referencial, valida con el certificado SII)",debug:(data.notaClases||faltantes.length>=3)?JSON.stringify({camposDelPoligonoCIREN:data.camposDominante||null,debug:data.debug||[]},null,2).substring(0,2500):null,debugFull:JSON.stringify(resultados.map(x=>({rol:x.rol,resultado:x.d})),null,2)});
+      setSuelosStatus({ok:true,msg:cab+(rellenadas.length?("Clases rellenadas → "+rellenadas.join(" | ")):(data.notaClases||"Sin desglose de clases disponible; completa manual."))+(serieTxt?" Serie: "+serieTxt:"")+carTxt+geTxt+usosTxt+frutTxt+errTxt+avisoAnt+" (Fuente real de los datos de suelo: "+fuenteTxt+" — referencial, valida con el certificado SII)",debug:(data.notaClases||faltantes.length>=3)?JSON.stringify({camposDelPoligonoCIREN:data.camposDominante||null,debug:data.debug||[]},null,2).substring(0,2500):null,debugFull:JSON.stringify(resultados.map(x=>({rol:x.rol,resultado:x.d})),null,2)});
     }catch(e){
       setSuelosStatus({ok:false,msg:"Error: "+e.message});
     }
